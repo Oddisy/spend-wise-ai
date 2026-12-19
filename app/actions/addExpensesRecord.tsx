@@ -1,91 +1,51 @@
 'use server';
-import { db } from '@/lib/db';
-import { revalidatePath } from 'next/cache';
 import { auth } from '@clerk/nextjs/server';
-interface RecordData {
-  text: string;
-  amount: number;
-  category: string;
-  date: string; // Added date field
-}
+import { revalidatePath } from 'next/cache';
+import { checkUser } from '@/lib/checkuser';
+import { db } from '@/lib/db';
+import { descriptionLimit, expenseInput } from '@/lib/expenseValidation';
 
 interface RecordResult {
-  data?: RecordData;
+  data?: { text: string; amount: number; category: string; date: string };
   error?: string;
 }
 
 async function addExpenseRecord(formData: FormData): Promise<RecordResult> {
-  const textValue = formData.get('text');
-  const amountValue = formData.get('amount');
-  const categoryValue = formData.get('category');
-  const dateValue = formData.get('date'); // Extract date from formData
-
-  // Check for input values
-  if (
-    !textValue ||
-    textValue === '' ||
-    !amountValue ||
-    !categoryValue ||
-    categoryValue === '' ||
-    !dateValue ||
-    dateValue === ''
-  ) {
-    return { error: 'Text, amount, category, or date is missing' };
-  }
-const { userId } = await auth();
-  const text: string = textValue.toString(); // Ensure text is a string
-  const amount: number = parseFloat(amountValue.toString()); // Parse amount as number
-  const category: string = categoryValue.toString(); // Ensure category is a string
-  // Convert date to ISO-8601 format while preserving the user's input date
-  let date: string;
   try {
-    // Parse the date string (YYYY-MM-DD format) and create a date at noon UTC to avoid timezone issues
-    const inputDate = dateValue.toString();
-    const [year, month, day] = inputDate.split('-');
-    const dateObj = new Date(
-      Date.UTC(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0)
-    );
-    date = dateObj.toISOString();
-  } catch (error) {
-    console.error('Invalid date format:', error); // Log the error
-    return { error: 'Invalid date format' };
-  }
+    const { userId } = await auth();
+    if (!userId) return { error: 'Please sign in to add an expense.' };
 
-
-  try {
-
-    if (!userId) {
-      return {
-        error: 'Sign in required. Please sign in to view your insights.',
+    const parsed = expenseInput.safeParse({
+      text: formData.get('text'),
+      amount: formData.get('amount'),
+      category: formData.get('category'),
+      date: formData.get('date'),
+    });
+    if (!parsed.success) {
+      const messages: Record<string, string> = {
+        text: `Enter a description of 1–${descriptionLimit} characters.`,
+        amount: 'Enter a non-negative amount with up to two decimal places.',
+        category: 'Choose a supported category.',
+        date: 'Enter a valid calendar date.',
       };
+      return { error: messages[String(parsed.error.issues[0]?.path[0])] ?? 'Invalid expense.' };
     }
-    // Create a new record (allow multiple expenses per day)
-    const createdRecord = await db.record.create({
-      data: {
-        text,
-        amount,
-        category,
-        date, // Save the date to the database
-       userId,
-      },
+
+    const user = await checkUser(userId);
+    if (!user) {
+      return { error: 'Unable to verify your account. Check your primary email or contact support.' };
+    }
+
+    const record = await db.record.create({
+      data: { ...parsed.data, userId },
+      select: { text: true, amount: true, category: true, date: true },
     });
 
-    const recordData: RecordData = {
-      text: createdRecord.text,
-      amount: createdRecord.amount,
-      category: createdRecord.category,
-      date: createdRecord.date?.toISOString() || date,
-
-    };
-
     revalidatePath('/');
-
-    return { data: recordData };
-  } catch (error) {
-    console.error('Error adding expense record:', error); // Log the error
-    return {
-      error: 'An unexpected error occurred while adding the expense record.',
-    };
+    return { data: { ...record, date: record.date.toISOString() } };
+  } catch {
+    console.error('Expense creation failed');
+    return { error: 'An unexpected error occurred while adding the expense record.' };
   }
 }
 

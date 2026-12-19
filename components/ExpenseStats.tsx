@@ -13,9 +13,6 @@ const ExpenseStats = async () => {
     const safeHighestExpense = highestExpense ?? 0;
 const safeLowestExpense = lowestExpense ?? 0;
 
-    console.log('record:', record, 'daysWithRecords:', daysWithRecords);
-    console.log('highestExpense:', highestExpense, 'lowestExpense:', lowestExpense);
-
     const validRecord = record || 0;
     const validDays = daysWithRecords && daysWithRecords > 0 ? daysWithRecords : 1;
     const averageExpense = validRecord / validDays;
@@ -110,8 +107,8 @@ const safeLowestExpense = lowestExpense ?? 0;
         </div>
       </div>
     );
-  } catch (error) {
-    console.error('Error fetching expense statistics:', error);
+  } catch {
+    console.error('Expense statistics failed');
     return (
       <div className="p-6">
         <div className="bg-red-50 dark:bg-red-900 text-red-700 dark:text-red-300 p-6 rounded-xl shadow-md">

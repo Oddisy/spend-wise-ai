@@ -16,6 +16,7 @@ async function getUserRecord(): Promise<{
   try {
     const records = await db.record.findMany({
       where: { userId },
+      select: { amount: true },
     });
 
     const record = records.reduce((sum, record) => sum + record.amount, 0);
@@ -26,8 +27,8 @@ async function getUserRecord(): Promise<{
     ).length;
 
     return { record, daysWithRecords };
-  } catch (error) {
-    console.error('Error fetching user record:', error); // Log the error
+  } catch {
+    console.error('Expense total retrieval failed');
     return { error: 'Database error' };
   }
 }

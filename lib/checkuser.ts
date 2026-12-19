@@ -1,37 +1,32 @@
-import { currentUser } from "@clerk/nextjs/server";
-import { db } from "./db";
+import { currentUser } from '@clerk/nextjs/server';
+import { db } from './db';
 
-export async function checkUser() {
+// userId must come from the server's Clerk session, never from form data.
+export async function checkUser(userId: string) {
+  const lookup = {
+    where: { clerkUserid: userId },
+    select: { clerkUserid: true },
+  };
+  const existing = await db.user.findUnique(lookup);
+  if (existing) return existing;
+
   const user = await currentUser();
-  if (!user) return null;
-
-  const email = user.emailAddresses[0]?.emailAddress?.toLowerCase() || "";
-
-  // First check by Clerk ID
-  let existingUser = await db.user.findUnique({
-    where: { clerkUserid: user.id },
-  });
-
-  if (existingUser) return existingUser;
-
-  // Check if email already exists (for another account)
-  existingUser = await db.user.findUnique({
-    where: { email },
-  });
-
-  if (existingUser) {
-    return existingUser;
+  const primary = user?.primaryEmailAddress;
+  const email = primary?.emailAddress.trim().toLowerCase();
+  if (user?.id !== userId || !email || primary?.verification?.status !== 'verified') {
+    return null;
   }
 
-  // Safe to create new user
-  const newUser = await db.user.create({
-    data: {
-      clerkUserid: user.id,
-      email,
-      name: `${user.firstName} ${user.lastName}`,
-      imageUrl: user.imageUrl,
-    },
-  });
-
-  return newUser;
+  try {
+    return await db.user.create({
+      data: { clerkUserid: userId, email, name: user.fullName, imageUrl: user.imageUrl },
+      select: lookup.select,
+    });
+  } catch (error) {
+    if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 'P2002') {
+      throw error;
+    }
+    // Concurrent first writes may race. An email collision alone cannot prove ownership.
+    return db.user.findUnique(lookup);
+  }
 }

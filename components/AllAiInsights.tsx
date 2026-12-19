@@ -78,8 +78,8 @@ export default function AllAiInsights() {
           }, 20);
         });
       }, 0);
-    } catch (err) {
-      console.error('Failed to load insights:', err);
+    } catch {
+      console.error('Insight loading failed');
     } finally {
       setLoading(false);
     }

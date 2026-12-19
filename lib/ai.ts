@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { expenseCategory } from './expenseValidation';
 
 interface RawInsight {
   type?: string;
@@ -9,7 +10,6 @@ interface RawInsight {
 }
 
 export interface ExpenseRecord {
-  id: string;
   amount: number;
   category: string;
   description: string;
@@ -17,6 +17,7 @@ export interface ExpenseRecord {
 }
 
 const openai = new OpenAI({
+  logLevel: 'off',
   baseURL: 'https://openrouter.ai/api/v1',
   apiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY,
   defaultHeaders: {
@@ -49,7 +50,7 @@ async function createChatCompletionWithFallback(params: {
       });
     } catch (error) {
       lastError = error;
-      console.warn(`AI model failed: ${model}`, error);
+      console.warn('AI completion attempt failed');
     }
   }
 
@@ -65,7 +66,7 @@ export async function categorizeExpense(description: string): Promise<string> {
         {
           role: 'system',
           content:
-            'You are an expense categorization AI. Categorize expenses into one of these categories: Food, Transportation, Entertainment, Shopping, Bills, Healthcare, Other. Respond with only the category name.',
+            `You are an expense categorization AI. Categorize expenses into one of these categories: ${expenseCategory.options.join(', ')}. Respond with only the category name.`,
         },
         {
           role: 'user',
@@ -79,26 +80,10 @@ export async function categorizeExpense(description: string): Promise<string> {
     const rawCategory = completion.choices[0].message.content?.trim();
     const cleanedCategory = rawCategory?.replace(/<[^>]+>/g, '').trim();
 
-    const validCategories = [
-      'Food',
-      'Transportation',
-      'Entertainment',
-      'Shopping',
-      'Bills',
-      'Healthcare',
-      'Other',
-    ];
-
-const finalCategory = validCategories.includes(cleanedCategory || '')
-  ? cleanedCategory!
-  : 'Other';
-
-return finalCategory;
-
-
-
-  } catch (error) {
-    console.error('❌ Error categorizing expense:', error);
+    const category = expenseCategory.safeParse(cleanedCategory);
+    return category.success ? category.data : 'Other';
+  } catch {
+    console.error('Expense categorisation failed');
     return 'Other';
   }
 }
@@ -162,7 +147,6 @@ export async function generateExpenseInsights(
     });
 
     const response = completion.choices[0].message.content;
-    console.log('AI Raw Response:', response);
     if (!response) {
       throw new Error('No response from AI');
     }
@@ -195,8 +179,8 @@ export async function generateExpenseInsights(
     );
 
     return formattedInsights;
-  } catch (error) {
-    console.error('❌ Error generating AI insights:', error);
+  } catch {
+    console.error('AI insight generation failed');
 
     // Fallback to mock insights if AI fails
     return [
@@ -260,8 +244,8 @@ export async function generateAIAnswer(
     }
 
     return response.trim();
-  } catch (error) {
-    console.error('❌ Error generating AI answer:', error);
+  } catch {
+    console.error('AI answer generation failed');
     return "I'm unable to provide a detailed answer at the moment. Please try refreshing the insights or check your connection.";
   }
 }
