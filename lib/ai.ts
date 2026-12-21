@@ -1,20 +1,7 @@
 import OpenAI from 'openai';
 import { expenseCategory } from './expenseValidation';
-
-interface RawInsight {
-  type?: string;
-  title?: string;
-  message?: string;
-  action?: string;
-  confidence?: number;
-}
-
-export interface ExpenseRecord {
-  amount: number;
-  category: string;
-  description: string;
-  date: string;
-}
+import { evidenceFor, type FinancialSummary } from './finance/summary';
+import { z } from 'zod';
 
 const openai = new OpenAI({
   logLevel: 'off',
@@ -93,159 +80,81 @@ export interface AIInsight {
   type: 'warning' | 'info' | 'success' | 'tip';
   title: string;
   message: string;
-  action?: string;
-  confidence: number;
+  evidenceId?: string;
 }
 
-export async function generateExpenseInsights(
-  expenses: ExpenseRecord[]
-): Promise<AIInsight[]> {
+const instructions = `Explain only recorded spending in the given period. The start is inclusive and the end is exclusive.
+All amounts and percentages have already been calculated. Never calculate, change or invent figures.
+Never assume a budget, income, savings goals, past periods, trends, affordability or complete logging.
+Use only non-null metrics. Spending days have a positive total. Do not infer habits from sparse data. Offer a practical educational suggestion without judgement.
+Write plain English without figures, spelled-out numbers, currency or percentages. The app displays the verified fact separately.`;
+
+// Reject numerical prose as well as digits. This is a guard for English output,
+// not a semantic check of the model's advice.
+const numericWords = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|half|halves|thirds?|quarters?|double[ds]?|triple[ds]?|twice|percent(?:age)?|per cent|dollars?|cents?|naira|kobo)\b/i;
+const explanation = z.string().trim().min(1).max(400)
+  .transform(text => text.normalize('NFKC'))
+  .refine(text => /[a-z]/i.test(text) && !/[\p{N}\p{Sc}\p{Cf}%{}[\]]/u.test(text))
+  .refine(text => !numericWords.test(text));
+const suggestions = z.array(z.object({
+  evidenceId: z.string().max(60),
+  message: explanation,
+}).strict()).min(1).max(3);
+
+export async function generateExpenseInsights(summary: FinancialSummary): Promise<AIInsight[]> {
   try {
-    // Prepare expense data for AI analysis
-    const expensesSummary = expenses.map((expense) => ({
-      amount: expense.amount,
-      category: expense.category,
-      description: expense.description,
-      date: expense.date,
-    }));
-
-    const prompt = `Analyze the following expense data, don't involve the date cautious provide 3-4 actionable financial insights.
-    Return a JSON array of insights with this structure:
-    {
-      "type": "warning|info|success|tip",
-      "title": "Brief title",
-      "message": "Detailed insight message with specific numbers when possible",
-      "action": "Actionable suggestion",
-      "confidence": 0.8
-    }
-
-    Expense Data:
-    ${JSON.stringify(expensesSummary, null, 2)}
-
-    Focus on:
-    1. Spending patterns (day of week, categories)
-    2. Budget alerts (high spending areas)
-    3. Money-saving opportunities
-    4. Positive reinforcement for good habits
-
-    Return only valid JSON array, no additional text.`;
-
     const completion = await createChatCompletionWithFallback({
       messages: [
         {
           role: 'system',
-          content:
-            'You are a financial advisor AI that analyzes spending patterns and provides actionable insights. Always respond with valid JSON only.',
+          content: instructions + `
+Return only a JSON array of one to three distinct suggestions. Each object must have exactly
+"evidenceId" (a key from metrics or an id from categories) and "message" (one short explanation).
+Use fewer suggestions when evidence is limited.`,
         },
-        {
-          role: 'user',
-          content: prompt,
-        },
+        { role: 'user', content: JSON.stringify(summary) },
       ],
-      temperature: 0.7,
-      max_tokens: 1000,
+      temperature: 0.2,
+      max_tokens: 500,
     });
-
-    const response = completion.choices[0].message.content;
-    if (!response) {
-      throw new Error('No response from AI');
-    }
-
-    // Clean the response by removing markdown code blocks if present
-    let cleanedResponse = response.trim();
-    if (cleanedResponse.startsWith('```json')) {
-      cleanedResponse = cleanedResponse
-        .replace(/^```json\s*/, '')
-        .replace(/\s*```$/, '');
-    } else if (cleanedResponse.startsWith('```')) {
-      cleanedResponse = cleanedResponse
-        .replace(/^```\s*/, '')
-        .replace(/\s*```$/, '');
-    }
-
-    // Parse AI response
-    const insights = JSON.parse(cleanedResponse);
-
-    // Add IDs and ensure proper format
-    const formattedInsights = insights.map(
-      (insight: RawInsight, index: number) => ({
-        id: `ai-${Date.now()}-${index}`,
-        type: insight.type || 'info',
-        title: insight.title || 'AI Insight',
-        message: insight.message || 'Analysis complete',
-        action: insight.action,
-        confidence: insight.confidence || 0.8,
-      })
-    );
-
-    return formattedInsights;
+    const raw = completion.choices[0].message.content?.trim() ?? '';
+    const json = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const parsed = suggestions.parse(JSON.parse(json));
+    const seen = new Set<string>();
+    return parsed.map(({ evidenceId, message }) => {
+      const fact = evidenceFor(summary, evidenceId);
+      if (!fact || seen.has(evidenceId)) throw new Error('Invalid evidence reference');
+      seen.add(evidenceId);
+      return { id: `ai-${Date.now()}-${evidenceId}`, type: 'tip', title: fact, message, evidenceId };
+    });
   } catch {
     console.error('AI insight generation failed');
-
-    // Fallback to mock insights if AI fails
-    return [
-      {
-        id: 'fallback-1',
-        type: 'info',
-        title: 'AI Analysis Unavailable',
-        message:
-          'Unable to generate personalized insights at this time. Please try again later.',
-        action: 'Refresh insights',
-        confidence: 0.5,
-      },
-    ];
+    return [{
+      id: 'fallback-1', type: 'info', title: 'AI Analysis Unavailable',
+      message: 'Unable to generate personalised insights right now. Please try again later.',
+    }];
   }
 }
 
-export async function generateAIAnswer(
-  question: string,
-  context: ExpenseRecord[]
-): Promise<string> {
+export async function generateAIAnswer(evidenceId: string, summary: FinancialSummary): Promise<string> {
+  const fact = evidenceFor(summary, evidenceId);
+  if (!fact) return 'This fact is unavailable. Please refresh your insights.';
   try {
-    const expensesSummary = context.map((expense) => ({
-      amount: expense.amount,
-      category: expense.category,
-      description: expense.description,
-      date: expense.date,
-    }));
-
-    const prompt = `Based on the following expense data, provide a detailed and actionable answer to this question: "${question}"
-
-    Expense Data:
-    ${JSON.stringify(expensesSummary, null, 2)}
-
-    Provide a comprehensive answer that:
-    1. Addresses the specific question directly
-    2. Uses concrete data from the expenses when possible
-    3. Offers actionable advice
-    4. Keeps the response concise but informative (2-3 sentences)
-
-    Return only the answer text, no additional formatting.`;
-
     const completion = await createChatCompletionWithFallback({
       messages: [
         {
           role: 'system',
-          content:
-            'You are a helpful financial advisor AI that provides specific, actionable answers based on expense data. Be concise but thorough.',
+          content: instructions + ' Explain the selected evidenceId in two short plain-text sentences.',
         },
-        {
-          role: 'user',
-          content: prompt,
-        },
+        { role: 'user', content: JSON.stringify({ evidenceId, summary }) },
       ],
-      temperature: 0.7,
+      temperature: 0.2,
       max_tokens: 200,
     });
-
-    const response = completion.choices[0].message.content;
-    if (!response) {
-      throw new Error('No response from AI');
-    }
-
-    return response.trim();
+    const text = explanation.parse(completion.choices[0].message.content);
+    return `${fact} ${text}`;
   } catch {
     console.error('AI answer generation failed');
-    return "I'm unable to provide a detailed answer at the moment. Please try refreshing the insights or check your connection.";
+    return 'Unable to explain this insight right now. Please try again later.';
   }
 }

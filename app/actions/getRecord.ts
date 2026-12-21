@@ -1,31 +1,9 @@
 'use server';
-import { db } from '@/lib/db';
-import { auth } from '@clerk/nextjs/server';
+import { readDashboard } from '@/lib/finance/read';
 
-async function getRecords(): Promise<{
-  records?: { date: Date; amount: number }[];
-  error?: string;
-}> {
-  const { userId } = await auth();
-  if (!userId) {
-    return { error: 'User not found' };
-  }
-
-  try {
-    const records = await db.record.findMany({
-      where: { userId },
-      select: { date: true, amount: true },
-      orderBy: {
-        date: 'desc', // Sort by the `date` field in descending order
-      },
-      take: 10, // Limit the request to 10 records
-    });
-
-    return { records };
-  } catch {
-    console.error('Chart expense retrieval failed');
-    return { error: 'Database error' };
-  }
+export default async function getRecords() {
+  const result = await readDashboard();
+  if (!result.data) return { error: result.error };
+  const { daily, metrics, period } = result.data;
+  return { records: metrics.transactionCount ? daily : [], period };
 }
-
-export default getRecords;

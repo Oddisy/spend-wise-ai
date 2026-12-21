@@ -42,6 +42,8 @@ async function addExpenseRecord(formData: FormData): Promise<RecordResult> {
     });
 
     revalidatePath('/');
+    revalidatePath('/dashboard');
+    revalidatePath('/expense-chart');
     return { data: { ...record, date: record.date.toISOString() } };
   } catch {
     console.error('Expense creation failed');

@@ -9,7 +9,7 @@ interface InsightData {
   type: 'warning' | 'info' | 'success' | 'tip';
   title: string;
   message: string;
-  action?: string;
+  evidenceId?: string;
 }
 
 type AnswerState = {
@@ -69,6 +69,8 @@ export default function AllAiInsights() {
       const data = await getAIInsights();
       if (!data || data.length === 0) return;
 
+      setExpanded(null);
+      setAnswers({});
       setInsights(data);
 
       setTimeout(() => {
@@ -86,7 +88,7 @@ export default function AllAiInsights() {
   };
 
   const toggleInsight = async (insight: InsightData) => {
-    if (!insight.action) return;
+    if (!insight.evidenceId) return;
     if (expanded === insight.id) return setExpanded(null);
     setExpanded(insight.id);
 
@@ -98,9 +100,7 @@ export default function AllAiInsights() {
     }));
 
     try {
-      const res = await generateInsightAnswer(
-        `${insight.title}: ${insight.action}`
-      );
+      const res = await generateInsightAnswer(insight.evidenceId);
 
       setAnswers((prev) => ({
         ...prev,
@@ -167,7 +167,7 @@ export default function AllAiInsights() {
               🤖 AI Insight Timeline
             </h3>
             <p className="text-xs text-slate-500">
-              Real-time financial intelligence
+              Last 30 calendar days including today · Lagos
             </p>
           </div>
         </div>
@@ -227,7 +227,7 @@ export default function AllAiInsights() {
 
                   <div
                     onClick={() => toggleInsight(insight)}
-                    className={`rounded-xl border-l-4 p-4 cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/60 ${colorMap(
+                    className={`rounded-xl border-l-4 p-4 ${insight.evidenceId ? 'cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/60' : ''} ${colorMap(
                       insight.type
                     )}`}
                   >
@@ -242,7 +242,7 @@ export default function AllAiInsights() {
                         </p>
                       </div>
                       <span className="text-xs text-cyan-600 w-1/5 md:w-[10%] text-right">
-                        {isOpen ? 'Hide' : 'Ask AI'}
+                        {insight.evidenceId && (isOpen ? 'Hide' : 'Ask AI')}
                       </span>
                     </div>
 

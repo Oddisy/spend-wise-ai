@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isSupportedAmount } from './finance/money';
 
 export const expenseCategory = z.enum([
   'Food', 'Transportation', 'Entertainment', 'Shopping', 'Bills', 'Healthcare', 'Other',
@@ -18,7 +19,7 @@ const amount = z.string().regex(/^\d+(?:\.\d{1,2})?$/)
     return Number(value).toFixed(2) === canonical;
   })
   .transform(Number)
-  .pipe(z.number().finite().nonnegative());
+  .pipe(z.number().finite().nonnegative().refine(isSupportedAmount));
 
 export const expenseInput = z.object({
   text: description,
