@@ -47,7 +47,7 @@ const AddNewRecord = () => {
     setAlertMessage(null);
 
     try {
-      const res = await fetch('api/suggest-category', {
+      const res = await fetch('/api/suggest-category', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description }),
@@ -55,13 +55,20 @@ const AddNewRecord = () => {
 
       const data = await res.json();
 
-      if (data.error) {
-        setAlertMessage(data.error);
-        setAlertType('error');
-      } else {
+      if (res.ok && data.status === 'success') {
         setCategory(data.category);
-        setAlertMessage(`AI suggests: ${data.category}`);
+        setAlertMessage(`${data.mock ? 'Offline demo' : 'AI'} suggests: ${data.category}`);
         setAlertType('success');
+      } else {
+        const messages: Record<string, string> = {
+          ambiguous: 'The description is ambiguous. Please choose a category.',
+          unavailable: 'AI is unavailable. Choose a category manually.',
+          invalid_output: 'The suggestion could not be verified. Choose a category manually.',
+          rate_limited: 'Request limit reached. Choose a category manually or try again later.',
+        };
+        const message = data.error ?? messages[data.status] ?? messages.unavailable;
+        setAlertMessage((data.mock ? 'Offline demo · ' : '') + message);
+        setAlertType('error');
       }
     } catch {
       setAlertMessage('Failed to get AI suggestion');

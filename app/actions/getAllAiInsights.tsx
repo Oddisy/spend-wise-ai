@@ -4,10 +4,11 @@ import { readSummary } from '@/lib/finance/read';
 
 export async function getAIInsights(): Promise<AIInsight[]> {
   try {
-    const summary = await readSummary();
-    if (!summary) {
+    const context = await readSummary();
+    if (!context) {
       return [{ id: 'auth-1', type: 'warning', title: 'Sign in required', message: 'Please sign in to view your insights.' }];
     }
+    const { userId, summary } = context;
     if (summary.indicators.empty) {
       return [{
         id: 'welcome-1', type: 'info', title: 'No expenses recorded in this period',
@@ -21,7 +22,7 @@ export async function getAIInsights(): Promise<AIInsight[]> {
       }];
     }
     const { generateExpenseInsights } = await import('@/lib/ai');
-    return await generateExpenseInsights(summary);
+    return await generateExpenseInsights(userId, summary);
   } catch {
     console.error('Insight retrieval failed');
     return [{

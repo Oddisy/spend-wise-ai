@@ -20,12 +20,20 @@ export async function POST(req: Request) {
 
     // Initialise the AI client only after authentication and validation.
     const { categorizeExpense } = await import('@/lib/ai');
-    const category = await categorizeExpense(parsed.data.description);
-    return NextResponse.json({ category });
+    const result = await categorizeExpense(userId, parsed.data.description, req.signal);
+    if (result.status === 'rate_limited') {
+      return NextResponse.json(result, {
+        status: 429,
+        headers: result.retryAfter ? { 'Retry-After': String(result.retryAfter) } : undefined,
+      });
+    }
+    if (result.status === 'unavailable') return NextResponse.json(result, { status: 503 });
+    if (result.status === 'invalid_output') return NextResponse.json(result, { status: 502 });
+    return NextResponse.json(result);
   } catch {
     console.error('Category suggestion request failed');
     return NextResponse.json(
-      { category: 'Other', error: 'Unable to suggest category at this time' },
+      { status: 'unavailable' },
       { status: 500 }
     );
   }

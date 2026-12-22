@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:ai": "node --test tests/ai.test.mjs",
     "test:finance": "node --test tests/finance.test.mjs",
     "test:security": "node --test tests/security.test.mjs"
   },

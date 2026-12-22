@@ -2,18 +2,20 @@ import { readFileSync } from 'node:fs';
 import { compileFunction } from 'node:vm';
 import ts from 'typescript';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
+import OpenAI, { APIConnectionError, APIConnectionTimeoutError, APIUserAbortError } from 'openai';
 
 // Transpile the real modules in memory. Only explicitly supplied imports are available,
 // so a test cannot accidentally initialise Clerk, Prisma or a live AI client.
 const compiled = new Map();
-function load(path, imports, logger) {
+function load(path, imports, logger, env = {}, fetchStub) {
   if (!compiled.has(path)) {
     const source = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, {
       fileName: path,
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     });
-    compiled.set(path, compileFunction(outputText, ['exports', 'require', 'console', 'process'], {
+    compiled.set(path, compileFunction(outputText, ['exports', 'require', 'console', 'process', 'fetch'], {
       filename: path,
     }));
   }
@@ -21,7 +23,7 @@ function load(path, imports, logger) {
   compiled.get(path)(exports, name => {
     if (!Object.hasOwn(imports, name)) throw new Error('Unexpected import: ' + name);
     return imports[name];
-  }, logger, { env: {} });
+  }, logger, { env }, fetchStub);
   return exports;
 }
 
@@ -42,10 +44,16 @@ export function form(overrides = {}) {
   return data;
 }
 
-export function fixture(userId = 'user-A') {
+export function fixture(userId = 'user-A', overrides = {}) {
+  const env = {
+    NODE_ENV: 'test', AI_PROVIDER: 'openrouter', OPENROUTER_MODEL: 'vendor/test-model',
+    OPENROUTER_API_KEY: 'synthetic-router', ...overrides,
+  };
+  const telemetry = [];
+  const session = { userId };
   const logs = [], reads = [], writes = [], lookups = [], creates = [], prompts = [];
   const log = (...args) => logs.push(args);
-  const logger = { log, error: log, warn: log, debug: log, info: log };
+  const logger = { log, error: log, warn: log, debug: log, info: (...args) => telemetry.push(args) };
   const profile = {
     id: userId,
     primaryEmailAddress: { emailAddress: 'Test@Example.org', verification: { status: 'verified' } },
@@ -64,35 +72,61 @@ export function fixture(userId = 'user-A') {
     },
   };
   const provider = {
-    content: 'Food',
-    create: async request => {
-      prompts.push(request);
-      if (provider.failure) throw provider.failure;
-      return { choices: [{ message: { content: provider.content } }] };
-    },
+    content: '{"category":"Food"}', calls: [], clients: [],
+    fetch: async () => { throw new Error('Unexpected REST request'); },
+  };
+  const create = api => async (request, options) => {
+    prompts.push(request);
+    provider.calls.push({ api, options });
+    if (provider.failure) throw provider.failure;
+    if (provider.handler) return provider.handler(request, options);
+    if (api === 'responses') {
+      return { status: 'completed', output: [], output_text: provider.content, usage: provider.usage };
+    }
+    return { choices: [{ finish_reason: 'stop', message: { content: provider.content } }], usage: provider.usage };
   };
   const imports = {
+    'server-only': {}, 'node:crypto': { createHash },
+    '../expenseValidation': validation, '../finance/summary': summary,
     ...finance, './finance/summary': summary, zod: { z },
     react: { cache: fn => fn },
-    '@clerk/nextjs/server': { auth: async () => ({ userId }), currentUser: async () => profile },
+    '@clerk/nextjs/server': { auth: async () => session, currentUser: async () => profile },
     'next/cache': { revalidatePath() {} },
     'next/server': { NextResponse: Response },
     '@/lib/db': { db }, './db': { db },
     '@/lib/expenseValidation': validation, './expenseValidation': validation,
-    openai: { default: class {
+    openai: { APIConnectionError, APIConnectionTimeoutError, APIUserAbortError, default: class {
       constructor(options) {
         provider.options = options;
-        this.chat = { completions: provider };
+        provider.clients.push(options);
+        // Exercise the installed SDK against an injected offline HTTP transport when requested.
+        if (provider.transport) {
+          return new OpenAI({
+            organization: null, project: null, webhookSecret: null,
+            ...options, fetch: provider.transport,
+          });
+        }
+        this.chat = { completions: { create: create('chat') } };
+        this.responses = { create: create('responses') };
       }
     } },
   };
-  const read = path => load(path, imports, logger);
+  const read = path => load(path, imports, logger, env, (...args) => provider.fetch(...args));
+  for (const modulePath of ['contracts', 'config', 'limits', 'policy', 'providers/openai',
+    'providers/openrouter', 'providers/mock', 'tasks', 'service']) {
+    const loaded = read('lib/ai/' + modulePath + '.ts');
+    imports['./' + modulePath] = loaded;
+    imports['./ai/' + modulePath] = loaded;
+    imports['../' + modulePath] = loaded;
+  }
   imports['@/lib/finance/read'] = read('lib/finance/read.ts');
   imports['@/lib/checkuser'] = read('lib/checkuser.ts');
   imports['@/lib/ai'] = read('lib/ai.ts');
   const { POST } = read('app/api/suggest-category/route.ts');
   return {
-    logs, reads, writes, lookups, creates, prompts, db, profile, provider,
+    logs, reads, writes, lookups, creates, prompts, db, profile, provider, env, session, telemetry,
+    ai: imports['@/lib/ai'], policy: imports['./policy'], limits: imports['./limits'],
+    mockProvider: imports['./providers/mock'].mockProvider,
     post: body => POST(new Request('https://example.org/api/suggest-category', {
       method: 'POST', body, headers: { 'Content-Type': 'application/json' },
     })),

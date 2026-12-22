@@ -35,5 +35,6 @@ export async function readSummary() {
     where: context.where,
     select: { date: true, amount: true, category: true },
   });
-  return buildSummary(rows, context.period);
+  // Keep the limiter identity separate from the only object sent to inference.
+  return { userId: context.where.userId, summary: buildSummary(rows, context.period) };
 }

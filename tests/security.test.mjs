@@ -14,13 +14,13 @@ test('signed-out requests stop before parsing, database access and inference', a
 test('all five reads scope by session ID and select only required fields', async () => {
   for (const id of ['user-A', 'user-B']) {
     const f = fixture(id);
-    f.provider.content = '[{"evidenceId":"total","message":"PRIVATE"}]';
+    f.provider.content = '{"insights":[{"evidenceId":"total","message":"PRIVATE"}]}';
     await f.chart();
     await f.totals();
     await f.range();
     const [insight] = await f.insights();
     assert.equal(insight.evidenceId, 'total');
-    f.provider.content = 'PRIVATE follow-up explanation.';
+    f.provider.content = '{"message":"PRIVATE follow-up explanation."}';
     assert.match(await f.answer(insight.evidenceId), /PRIVATE follow-up explanation/);
     const dashboardFields = { date: true, amount: true };
     const aiFields = { amount: true, category: true, date: true };
@@ -34,6 +34,7 @@ test('all five reads scope by session ID and select only required fields', async
     }
     assert.equal(f.prompts.length, 2);
     assert.deepEqual(f.logs, []);
+    assert.doesNotMatch(JSON.stringify(f.telemetry), /PRIVATE|123\.45|user-A|user-B|synthetic-router/);
   }
 });
 
@@ -51,11 +52,12 @@ test('category requests trim input, accept the limit and allow only known sugges
   const f = fixture();
   const res = await f.post('{"description":"  Rice  "}');
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { category: 'Food' });
+  assert.deepEqual(await res.json(), { status: 'success', mock: false, category: 'Food' });
   assert.match(f.prompts[0].messages[1].content, /"Rice"/);
-  f.provider.content = 'unknown category';
+  f.provider.content = '{"category":"unknown category"}';
   const limit = await f.post(JSON.stringify({ description: 'x'.repeat(500) }));
-  assert.deepEqual(await limit.json(), { category: 'Other' });
+  assert.equal(limit.status, 502);
+  assert.deepEqual(await limit.json(), { status: 'invalid_output' });
   assert.equal(f.prompts.length, 2);
 });
 
@@ -130,9 +132,10 @@ test('email conflict cannot link accounts, concurrent same-ID provisioning can r
 
 test('provider and database failures log fixed operational messages only', async () => {
   const f = fixture();
-  assert.equal(f.provider.options.logLevel, 'off');
   f.provider.failure = new Error('PRIVATE simulated key and transaction');
   await f.post('{"description":"PRIVATE"}');
+  assert.equal(f.provider.options.logLevel, 'off');
+  assert.ok(f.provider.clients.every(client => client.logLevel === 'off'));
   await f.insights();
   await f.answer('total');
   f.db.record.findMany = f.db.record.create = async () => { throw new Error('PRIVATE 123.45'); };
@@ -141,6 +144,8 @@ test('provider and database failures log fixed operational messages only', async
   await f.range();
   await f.add(form());
   assert.ok(f.logs.length > 0);
+  assert.equal(f.telemetry.length, 3);
+  assert.doesNotMatch(JSON.stringify(f.telemetry), /PRIVATE|123\.45|user-A|synthetic-router/);
   for (const args of f.logs) {
     assert.equal(args.length, 1);
     assert.equal(typeof args[0], 'string');
