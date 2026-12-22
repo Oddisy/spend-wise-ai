@@ -14,14 +14,14 @@ test('signed-out requests stop before parsing, database access and inference', a
 test('all five reads scope by session ID and select only required fields', async () => {
   for (const id of ['user-A', 'user-B']) {
     const f = fixture(id);
-    f.provider.content = '{"insights":[{"evidenceId":"total","message":"PRIVATE"}]}';
+    f.provider.content = '{"insights":[{"evidenceId":"total","recommendationId":"check_receipts"}]}';
     await f.chart();
     await f.totals();
     await f.range();
     const [insight] = await f.insights();
     assert.equal(insight.evidenceId, 'total');
-    f.provider.content = '{"message":"PRIVATE follow-up explanation."}';
-    assert.match(await f.answer(insight.evidenceId), /PRIVATE follow-up explanation/);
+    f.provider.content = '{"evidenceId":"total","recommendationId":"check_receipts"}';
+    assert.match(await f.answer(insight.evidenceId), /receipts or payment confirmations/);
     const dashboardFields = { date: true, amount: true };
     const aiFields = { amount: true, category: true, date: true };
     assert.deepEqual(f.reads.map(q => q.select), [
@@ -34,7 +34,7 @@ test('all five reads scope by session ID and select only required fields', async
     }
     assert.equal(f.prompts.length, 2);
     assert.deepEqual(f.logs, []);
-    assert.doesNotMatch(JSON.stringify(f.telemetry), /PRIVATE|123\.45|user-A|user-B|synthetic-router/);
+    assert.doesNotMatch(JSON.stringify(f.telemetry), /PRIVATE|123\.45|user-A|user-B|synthetic-router|check_receipts|payment confirmations/);
   }
 });
 

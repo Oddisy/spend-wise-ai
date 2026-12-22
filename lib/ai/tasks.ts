@@ -3,24 +3,27 @@ import { expenseCategory } from '../expenseValidation';
 import { evidenceFor, type FinancialSummary } from '../finance/summary';
 import type { Category, Task } from './contracts';
 
-const instructions = `Explain only recorded spending in the given period. The start is inclusive and the end is exclusive.
-All amounts and percentages have already been calculated. Never calculate, change or invent figures.
-Never assume a budget, income, savings goals, past periods, trends, affordability or complete logging.
-Use only non-null metrics. Spending days have a positive total. Do not infer habits from sparse data. Offer a practical educational suggestion without judgement.
-Write plain English without figures, spelled-out numbers, currency or percentages. The app displays the verified fact separately.`;
+// The model selects IDs only. Neither prose nor financial values come from the provider.
+const recommendations = {
+  check_entries: 'Check your expenses against your payment history for missing or duplicate entries.',
+  check_dates: 'Check that each expense uses the purchase date, including purchases recorded later.',
+  check_categories: 'Review the categories you chose for similar purchases and use consistent labels.',
+  check_receipts: 'Compare the amounts you entered with receipts or payment confirmations.',
+};
+type RecommendationId = keyof typeof recommendations;
+const recommendationId = z.enum(Object.keys(recommendations) as RecommendationId[]).nullable();
 
-// Reject numerical prose as well as digits. This is a guard for English output,
-// not a semantic check of the model's advice.
-const numericWords = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|half|halves|thirds?|quarters?|double[ds]?|triple[ds]?|twice|percent(?:age)?|per cent|dollars?|cents?|naira|kobo)\b/i;
-const explanation = z.string().trim().min(1).max(400)
-  .transform(text => text.normalize('NFKC'))
-  .refine(text => /[a-z]/i.test(text) && !/[\p{N}\p{Sc}\p{Cf}%{}[\]]/u.test(text))
-  .refine(text => !numericWords.test(text));
+const instructions = `Select from the supplied recorded spending only. The period includes the start and excludes the end.
+Return only the requested JSON identifiers. Never return prose, calculations or amounts.
+No budget, income, historical comparison or trend is available. Do not infer habits or completeness.
+Choose a useful general record-keeping suggestion by recommendationId, or null to abstain if none is justified.
+Available recommendations: ${JSON.stringify(recommendations)}`;
+
 const categoryShape = z.strictObject({ category: expenseCategory.nullable() });
-const insightShape = z.strictObject({
-  insights: z.array(z.strictObject({ evidenceId: z.string(), message: z.string() })),
-});
-const answerShape = z.strictObject({ message: z.string() });
+
+function selectionShape(ids: string[]) {
+  return z.strictObject({ evidenceId: z.enum(ids), recommendationId });
+}
 
 // Native schemas describe structure. Run stricter business checks locally for every provider.
 function schema(shape: z.ZodType) {
@@ -42,41 +45,78 @@ Use null if ambiguous or unclear. Other means a clearly understood expense outsi
   };
 }
 
-interface GroundedInsight { evidenceId: string; fact: string; message: string }
+type Selection = z.infer<ReturnType<typeof selectionShape>>;
 
-export function insightTask(summary: FinancialSummary): Task<GroundedInsight[]> {
+function ground(summary: FinancialSummary, selection: Selection) {
+  const { evidenceId, recommendationId } = selection;
+  const fact = evidenceFor(summary, evidenceId);
+  if (!fact) throw new Error('Unavailable evidence');
+
+  const limitation = summary.metrics.spendingDays === 1
+    ? 'Only one day has positive recorded spending. There is too little data to infer a pattern.'
+    : '';
+  const advice = recommendationId === null
+    ? 'No general recommendation is available for this observation.'
+    : 'General recommendation · ' + recommendations[recommendationId];
+  return { evidenceId, fact, message: [limitation, advice].filter(Boolean).join('\n\n') };
+}
+
+export function insightTask(summary: FinancialSummary): Task<ReturnType<typeof ground>[]> {
+  const available = [
+    ...Object.keys(summary.metrics),
+    ...summary.categories.map(category => category.id),
+  ].filter(id => evidenceFor(summary, id) !== undefined);
+  const limit = summary.indicators.fewerThanTwoSpendingDays ? 1 : 3;
+  const shape = z.strictObject({
+    insights: z.array(selectionShape(available)).min(1).max(limit),
+  });
   return {
     request: {
       feature: 'insights', input: JSON.stringify(summary), maxTokens: 768,
       instructions: instructions + `
-Return only JSON {"insights":[{"evidenceId":"total","message":"..."}]}.
-Give one to three distinct suggestions, fewer when evidence is limited.
-Choose each evidenceId from the keys of metrics or the ids of categories.`,
-      schema: schema(insightShape),
+Return {"insights":[{"evidenceId":"total","recommendationId":"check_entries"}]}.
+${limit === 1 ? 'Select one observation only' : 'Select one to three distinct observations'} from these evidence IDs: ${available.join(', ')}.`,
+      schema: schema(shape),
     },
     validate(value) {
-      const { insights } = insightShape.parse(value);
-      if (!insights.length || insights.length > 3) throw new Error('Invalid insight count');
+      const { insights } = shape.parse(value);
       const seen = new Set<string>();
-      return insights.map(({ evidenceId, message }) => {
-        const fact = evidenceFor(summary, evidenceId);
-        if (!fact || evidenceId.length > 60 || seen.has(evidenceId)) throw new Error('Invalid evidence reference');
-        seen.add(evidenceId);
-        return { evidenceId, fact, message: explanation.parse(message) };
+      return insights.map(selection => {
+        if (seen.has(selection.evidenceId)) throw new Error('Duplicate evidence reference');
+        seen.add(selection.evidenceId);
+        return ground(summary, selection);
       });
     },
   };
 }
 
+// Explain how the selected fact was calculated without guessing why the user spent money.
+const explanations: Record<keyof FinancialSummary['metrics'], string> = {
+  total: 'This adds all expenses recorded for purchase dates in the displayed period.',
+  spendingDays: 'A day counts once when its recorded total is positive, regardless of how many purchases you entered.',
+  calendarAverage: 'This divides recorded spending by every calendar day in the period, including days without entries.',
+  spendingAverage: 'This divides recorded spending by the days with a positive total.',
+  transactionAverage: 'This divides recorded spending by the number of entries, including zero-value entries.',
+  highest: 'This is the largest individual expense recorded in the period.',
+  lowest: 'This is the smallest individual expense recorded in the period, including any zero-value entry.',
+};
+
 export function answerTask(summary: FinancialSummary, evidenceId: string): Task<string> | null {
-  const fact = evidenceFor(summary, evidenceId);
-  if (!fact) return null;
+  if (!evidenceFor(summary, evidenceId)) return null;
+  const shape = selectionShape([evidenceId]);
+  const explanation = evidenceId.startsWith('category:')
+    ? 'The category share compares the category total with all recorded spending in the same period.'
+    : explanations[evidenceId as keyof typeof explanations];
   return {
     request: {
       feature: 'answer', input: JSON.stringify({ evidenceId, summary }), maxTokens: 384,
-      instructions: instructions + ' Explain the selected evidenceId in two short sentences. Return only JSON {"message":"..."}.',
-      schema: schema(answerShape),
+      instructions: instructions + `
+Return {"evidenceId":"${evidenceId}","recommendationId":"check_entries"} with the exact requested evidenceId and your selected recommendationId.`,
+      schema: schema(shape),
     },
-    validate: value => fact + ' ' + explanation.parse(answerShape.parse(value).message),
+    validate(value) {
+      const { fact, message } = ground(summary, shape.parse(value));
+      return `Verified observation · ${fact} ${explanation}\n\n${message}`;
+    },
   };
 }

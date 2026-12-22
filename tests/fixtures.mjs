@@ -8,12 +8,12 @@ import OpenAI, { APIConnectionError, APIConnectionTimeoutError, APIUserAbortErro
 // Transpile the real modules in memory. Only explicitly supplied imports are available,
 // so a test cannot accidentally initialise Clerk, Prisma or a live AI client.
 const compiled = new Map();
-function load(path, imports, logger, env = {}, fetchStub) {
+export function load(path, imports, logger, env = {}, fetchStub) {
   if (!compiled.has(path)) {
     const source = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, {
       fileName: path,
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
     });
     compiled.set(path, compileFunction(outputText, ['exports', 'require', 'console', 'process', 'fetch'], {
       filename: path,

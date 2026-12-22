@@ -1,9 +1,10 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import addExpenseRecord from '@/app/actions/addExpensesRecord';
 
 const AddNewRecord = () => {
   const formRef = useRef<HTMLFormElement>(null);
+  const pendingSuggestion = useRef<AbortController | null>(null);
 
   const [amount, setAmount] = useState<string>("");
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
@@ -13,7 +14,16 @@ const AddNewRecord = () => {
   const [description, setDescription] = useState('');
   const [isCategorizingAI, setIsCategorizingAI] = useState(false);
 
+  useEffect(() => () => pendingSuggestion.current?.abort(), []);
+
+  const cancelSuggestion = () => {
+    pendingSuggestion.current?.abort();
+    pendingSuggestion.current = null;
+    setIsCategorizingAI(false);
+  };
+
   const clientAction = async (formData: FormData) => {
+    cancelSuggestion();
     setIsLoading(true);
     setAlertMessage(null);
     formData.set('amount', amount.toString());
@@ -43,6 +53,9 @@ const AddNewRecord = () => {
       return;
     }
 
+    pendingSuggestion.current?.abort();
+    const controller = new AbortController();
+    pendingSuggestion.current = controller;
     setIsCategorizingAI(true);
     setAlertMessage(null);
 
@@ -51,9 +64,12 @@ const AddNewRecord = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description }),
+        signal: controller.signal,
       });
 
       const data = await res.json();
+      // A manual edit takes precedence even if the transport completed after cancellation.
+      if (controller.signal.aborted) return;
 
       if (res.ok && data.status === 'success') {
         setCategory(data.category);
@@ -71,10 +87,14 @@ const AddNewRecord = () => {
         setAlertType('error');
       }
     } catch {
+      if (controller.signal.aborted) return;
       setAlertMessage('Failed to get AI suggestion');
       setAlertType('error');
     } finally {
-      setIsCategorizingAI(false);
+      if (pendingSuggestion.current === controller) {
+        pendingSuggestion.current = null;
+        setIsCategorizingAI(false);
+      }
     }
   };
 
@@ -128,6 +148,7 @@ if (dateInput?.value) {
                 name="text"
                 value={description}
                 onChange={(e) => {
+                  cancelSuggestion();
                   setDescription(e.target.value);
                 }}
                 placeholder="e.g, Uber to airport"
@@ -138,7 +159,7 @@ if (dateInput?.value) {
               <button
                 type="button"
                 onClick={handleAISuggestCategory}
-                disabled={isCategorizingAI || !description.trim()}
+                disabled={isLoading || isCategorizingAI || !description.trim()}
                 title="Let AI choose the correct category"
                 className=" flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 w-9 h-7 bg-linear-to-r from-slate-700 to-cyan-500 hover:from-slate-800 hover:to-cyan-600 text-white rounded-lg text-xs shadow-md transition disabled:opacity-50"
               >
@@ -193,7 +214,10 @@ if (dateInput?.value) {
             <select
               name="category"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                cancelSuggestion();
+                setCategory(e.target.value);
+              }}
               className="w-full px-3 py-2.5 bg-white/80 dark:bg-slate-800/70 border-2 border-slate-200/80 dark:border-slate-600/80 rounded-xl focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-400 text-slate-900 dark:text-white shadow-sm transition"
               required
             >

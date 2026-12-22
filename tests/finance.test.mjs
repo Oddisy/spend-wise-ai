@@ -7,7 +7,7 @@ const row = (amount, day = '2024-02-29', category = 'Food') => ({
   date: new Date(day + 'T12:00:00Z'), amount, category,
 });
 const calculate = rows => analysis.calculateFinancials(rows, period);
-const suggestion = '{"insights":[{"evidenceId":"total","message":"Review your recorded expenses."}]}';
+const suggestion = '{"insights":[{"evidenceId":"total","recommendationId":"check_entries"}]}';
 
 test('Lagos midnight rolls the 30-day window across leap days and year boundaries', () => {
   assert.deepEqual(period, {
@@ -126,7 +126,7 @@ test('all dashboards and insights use complete user-scoped periods with more tha
     assert.equal((await f.range()).highestMinor, id === 'user-A' ? 20 : 800);
     const [insight] = await f.insights();
     assert.ok(insight.title.includes(money.formatMinor(expected)));
-    f.provider.content = '{"message":"Review your entries."}';
+    f.provider.content = '{"evidenceId":"total","recommendationId":"check_entries"}';
     assert.ok((await f.answer(insight.evidenceId)).includes(money.formatMinor(expected)));
     for (const query of f.reads) {
       assert.deepEqual(query.where, { userId: id, date: periods.dateFilter(current) });
@@ -144,10 +144,10 @@ test('AI context excludes descriptions, IDs, timestamps, personal data and free-
     date: new Date(), createdAt: new Date(), amount: 1.15, id: 'SENSITIVE-record',
     text: 'SENSITIVE name or bank reference', category: 'SENSITIVE@example.org', userId: 'SENSITIVE-user-id',
   }];
-  f.provider.content = '{"insights":[{"evidenceId":"category:Other","message":"Check the category."}]}';
+  f.provider.content = '{"insights":[{"evidenceId":"category:Other","recommendationId":"check_categories"}]}';
   const [card] = await f.insights();
   assert.equal(card.title, 'Other totalled $1.15 (100% of recorded spending).');
-  f.provider.content = '{"message":"Check the category."}';
+  f.provider.content = '{"evidenceId":"category:Other","recommendationId":"check_categories"}';
   await f.answer(card.evidenceId);
   assert.equal(f.prompts.length, 2);
   assert.doesNotMatch(JSON.stringify(f.telemetry), /SENSITIVE|@example|123\.45|PRIVATE/);
@@ -165,13 +165,14 @@ test('AI context excludes descriptions, IDs, timestamps, personal data and free-
 
 test('follow-up resolves a stable metric ID against fresh data instead of reusing model text', async () => {
   const f = fixture();
-  f.provider.content = '{"insights":[{"evidenceId":"calendarAverage","message":"Review receipts."}]}';
+  f.provider.content = '{"insights":[{"evidenceId":"calendarAverage","recommendationId":"check_dates"}]}';
   const [card] = await f.insights();
   assert.match(card.title, /\$4\.12/);
   f.db.record.findMany = async () => [{ ...row(60), date: new Date() }];
-  f.provider.content = '{"message":"Review your entries."}';
+  f.provider.content = '{"evidenceId":"calendarAverage","recommendationId":"check_entries"}';
   const answer = await f.answer(card.evidenceId);
   assert.match(answer, /\$2\.00/);
+  assert.doesNotMatch(f.prompts[1].messages[1].content, /Review receipts|check_dates|123\.45/);
   assert.doesNotMatch(JSON.stringify(f.prompts[1]), /Review receipts|123\.45/);
 });
 
@@ -185,8 +186,8 @@ test('untrusted follow-up text and unknown evidence IDs cannot trigger inference
 });
 
 test('fabricated evidence, extra numeric claims and malformed responses trigger safe fallback', async () => {
-  const f = fixture();
-  for (const content of ['invalid', '{"insights":[{"evidenceId":"missing","message":"Review spending."}]}',
+  const f = fixture('user-A', { AI_LIMIT_INSIGHTS: '20' });
+  for (const content of ['invalid', '{"insights":[{"evidenceId":"missing","recommendationId":"check_entries"}]}',
     '{"insights":[{"evidenceId":"total","message":"You saved $900."}]}']) {
     f.provider.content = content;
     assert.equal((await f.insights())[0].id, 'fallback-1');
@@ -194,6 +195,7 @@ test('fabricated evidence, extra numeric claims and malformed responses trigger 
   for (const message of ['You spent 9999.', 'You spent five hundred dollars.', 'Spending doubled.', '{}', '[]', '...']) {
     f.provider.content = JSON.stringify({ insights: [{ evidenceId: 'total', message }] });
     assert.equal((await f.insights())[0].id, 'fallback-1');
+    assert.equal(f.telemetry.at(-1)[1].error, 'invalid_output');
     f.provider.content = JSON.stringify({ message });
     assert.match(await f.answer('total'), /Unable to explain/);
   }

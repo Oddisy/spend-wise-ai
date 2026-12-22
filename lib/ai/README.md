@@ -56,6 +56,25 @@ EVAL with INCR, EXPIRE and TTL. The key uses a pseudonymous hash of the Clerk
 ID scoped by feature. No transaction data goes to Redis. Missing or failing
 protection blocks inference in production, including demo mode.
 
+## Grounded observations and recommendations
+
+The model selects an `evidenceId` and a `recommendationId` for each observation.
+The server constructs the financial statement from the user's current summary
+and looks up a separate general record-keeping suggestion. A null
+`recommendationId` shows only the observation and an abstention notice.
+Follow-ups recompute the summary, restrict the response to the requested ID
+and explain the calculation with server-authored text. No model prose is displayed.
+
+Empty or zero-spending periods skip inference. With just one positive spending
+day, the app limits the response to one observation and explains why the data
+cannot establish a pattern. Other periods allow up to three distinct observations.
+No period supports claims about budgets, trends or prior periods.
+
+Providers with native structured outputs receive the same selection constraints
+used by local Zod validation. Invalid IDs, unexpected fields or a duplicate
+observation invalidate the entire response. Validation failures go directly to
+the existing unavailable state. Only transient transport errors are retried.
+
 ## Reliability and privacy
 
 The service allows 1.5 seconds for the limiter and 8 seconds per provider attempt,
@@ -75,6 +94,7 @@ elapsed milliseconds, retry count, validation status, success, error category
 and reported token counts for the final response. Missing counts are null.
 These events do not estimate costs or capture raw inputs or outputs.
 
-Run `npm run test:ai`, `npm run test:security` and `npm run test:finance`.
+Run `npm run test:ai`, `npm run test:security`, `npm run test:finance` and
+`npm run test:grounding`.
 Tests use simulated dependencies, including an offline fetch transport for the
 installed SDK. They do not validate a live provider account or Redis deployment.

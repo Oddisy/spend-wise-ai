@@ -233,6 +233,9 @@ export default function AllAiInsights() {
                   >
                     <div className="flex justify-between gap-4">
                       <div className='w-4/5 md:w-[90%]'>
+                        {insight.evidenceId && (
+                          <span className="text-xs font-medium text-cyan-700 dark:text-cyan-300">Verified observation</span>
+                        )}
                         <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                           {emoji} {insight.title}
                         </h4>

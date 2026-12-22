@@ -13,7 +13,7 @@ const distributed = {
 };
 const rice = '{"description":"Rice"}';
 const food = '{"category":"Food"}';
-const suggestion = '{"insights":[{"evidenceId":"total","message":"Review your receipts."}]}';
+const suggestion = '{"insights":[{"evidenceId":"total","recommendationId":"check_receipts"}]}';
 const chat = content => ({ choices: [{ message: { content }, finish_reason: 'stop' }] });
 const event = f => f.telemetry.at(-1)[1];
 
@@ -92,12 +92,12 @@ test('OpenAI analytical requests use only grounded summary and verified evidence
   const [card] = await f.insights();
   assert.equal(card.evidenceId, 'total');
   assert.match(card.title, /\$123\.45/);
-  f.provider.content = '{"message":"Review your receipts."}';
+  f.provider.content = '{"evidenceId":"total","recommendationId":"check_receipts"}';
   assert.match(await f.answer(card.evidenceId), /\$123\.45/);
   assert.deepEqual(f.prompts.map(p => p.text.format.name), ['insights', 'answer']);
   assert.ok(f.prompts.every(p => p.store === false));
   assert.doesNotMatch(JSON.stringify(f.prompts), /user-A|PRIVATE|createdAt|description|synthetic-direct/);
-  f.provider.content = '{"insights":[{"evidenceId":"invented","message":"Review your spending."}]}';
+  f.provider.content = '{"insights":[{"evidenceId":"invented","recommendationId":"check_entries"}]}';
   assert.equal((await f.insights())[0].id, 'fallback-1');
   assert.equal(event(f).error, 'invalid_output');
 });
@@ -246,7 +246,7 @@ test('all entry points rate-limit independently by authenticated user before inf
     f.provider.content = suggestion;
     assert.equal((await f.insights())[0].evidenceId, 'total');
     assert.match((await f.insights())[0].message, /limit reached/i);
-    f.provider.content = '{"message":"Check your expenses."}';
+    f.provider.content = '{"evidenceId":"total","recommendationId":"check_entries"}';
     assert.match(await f.answer('total'), /Check your expenses/);
     assert.match(await f.answer('total'), /limit reached/i);
   }
@@ -314,6 +314,6 @@ test('telemetry allowlists metadata and never records raw errors, identities or 
     assert.ok(value.durationMs >= 0);
     assert.equal(value.inputTokens, null);
   }
-  assert.doesNotMatch(JSON.stringify([f.logs, f.telemetry]), /PRIVATE|synthetic-|123\.45|Review your receipts|transactionCount/);
+  assert.doesNotMatch(JSON.stringify([f.logs, f.telemetry]), /PRIVATE|synthetic-|123\.45|check_receipts|payment confirmations|transactionCount/);
   assert.equal(event(f).error, 'authentication');
 });
