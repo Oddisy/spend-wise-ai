@@ -1,5 +1,7 @@
 'use client'
-import { ChartOptions, ChartData } from 'chart.js';
+import type { DailyTotal } from '@/lib/finance/analysis';
+import { formatMinor } from '@/lib/finance/money';
+import type { ChartOptions, ChartData } from 'chart.js';
 import { Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -24,32 +26,18 @@ ChartJS.register(
   Filler
 );
 
-interface Record {
-  date: string;
-  amount: number;
-}
-
-const LineChart = ({ records }: { records: Record[] }) => {
-  // Sort records by date ascending
-  const sortedRecords = [...records].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-  );
-
+const LineChart = ({ records }: { records: DailyTotal[] }) => {
   const data: ChartData<'line'> = {
-    labels: sortedRecords.map((record) =>
-      new Date(record.date).toLocaleDateString()
-    ),
+    labels: records.map(day => day.date),
     datasets: [
       {
-        data: sortedRecords.map((r) => r.amount),
+        data: records.map(day => day.totalMinor),
         borderColor: '#14b8a6',
         backgroundColor: 'rgba(20, 184, 166, 0.2)',
-        tension: 0.4,
+        tension: 0,
         pointRadius: 5,
         pointHoverRadius: 7,
-        pointBackgroundColor: sortedRecords.map((r) =>
-          r.amount > 7 ? '#ef4444' : '#14b8a6'
-        ),
+        pointBackgroundColor: '#14b8a6',
         fill: true,
       },
     ],
@@ -59,6 +47,7 @@ const LineChart = ({ records }: { records: Record[] }) => {
     responsive: true,
     plugins: {
       legend: { display: false },
+      tooltip: { callbacks: { label: context => formatMinor(context.parsed.y ?? 0) } },
       title: { display: false },
     },
     scales: {
@@ -66,7 +55,7 @@ const LineChart = ({ records }: { records: Record[] }) => {
         title: {
           display: true,
           text: 'Date',
-          font: { size: 14, weight: 'bold' } as any,
+          font: { size: 14, weight: 'bold' },
           color: '#334155',
         },
         ticks: { color: '#64748b' },
@@ -75,13 +64,16 @@ const LineChart = ({ records }: { records: Record[] }) => {
       y: {
         title: {
           display: true,
-          text: 'Amount Spent($)',
-          font: { size: 16, weight: 'bold' } as any,
+          text: 'Daily spending ($)',
+          font: { size: 16, weight: 'bold' },
           color: '#334155',
         },
-        ticks: { color: '#64748b' },
+        ticks: {
+          color: '#64748b', precision: 0,
+          callback: value => formatMinor(Number(value)),
+        },
         grid: { color: '#e5e7eb' },
-        beginAtZero: false,
+        min: 0,
       },
     },
   };
