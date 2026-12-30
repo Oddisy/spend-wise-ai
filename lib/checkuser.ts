@@ -1,37 +1,38 @@
-import { currentUser } from "@clerk/nextjs/server";
-import { db } from "./db";
+import { currentUser } from '@clerk/nextjs/server';
+import { db } from './db';
 
-export async function checkUser() {
-  const user = await currentUser();
-  if (!user) return null;
+export async function ensureUser(userId: string): Promise<void> {
+  const findUser = () =>
+    db.user.findUnique({
+      where: { clerkUserid: userId },
+      select: { clerkUserid: true },
+    });
 
-  const email = user.emailAddresses[0]?.emailAddress?.toLowerCase() || "";
+  if (await findUser()) return;
 
-  // First check by Clerk ID
-  let existingUser = await db.user.findUnique({
-    where: { clerkUserid: user.id },
-  });
-
-  if (existingUser) return existingUser;
-
-  // Check if email already exists (for another account)
-  existingUser = await db.user.findUnique({
-    where: { email },
-  });
-
-  if (existingUser) {
-    return existingUser;
+  const profile = await currentUser();
+  const primary = profile?.primaryEmailAddress;
+  if (
+    profile?.id !== userId ||
+    primary?.verification?.status !== 'verified' ||
+    !primary.emailAddress.trim()
+  ) {
+    throw new Error('Verified Clerk profile required');
   }
 
-  // Safe to create new user
-  const newUser = await db.user.create({
+  // PostgreSQL can reject a duplicate on either Clerk ID or email.
+  const { count } = await db.user.createMany({
     data: {
-      clerkUserid: user.id,
-      email,
-      name: `${user.firstName} ${user.lastName}`,
-      imageUrl: user.imageUrl,
+      clerkUserid: userId,
+      email: primary.emailAddress.trim().toLowerCase(),
+      name: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || null,
+      imageUrl: profile.imageUrl,
     },
+    skipDuplicates: true,
   });
 
-  return newUser;
+  // Only a concurrent insert for this same Clerk ID permits the expense.
+  if (count === 0 && !(await findUser())) {
+    throw new Error('Unable to provision user');
+  }
 }
