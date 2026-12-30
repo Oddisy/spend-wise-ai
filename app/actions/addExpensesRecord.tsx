@@ -1,4 +1,5 @@
 'use server';
+import { ensureUser } from '@/lib/checkuser';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { auth } from '@clerk/nextjs/server';
@@ -32,7 +33,6 @@ async function addExpenseRecord(formData: FormData): Promise<RecordResult> {
   ) {
     return { error: 'Text, amount, category, or date is missing' };
   }
-const { userId } = await auth();
   const text: string = textValue.toString(); // Ensure text is a string
   const amount: number = parseFloat(amountValue.toString()); // Parse amount as number
   const category: string = categoryValue.toString(); // Ensure category is a string
@@ -46,19 +46,19 @@ const { userId } = await auth();
       Date.UTC(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0)
     );
     date = dateObj.toISOString();
-  } catch (error) {
-    console.error('Invalid date format:', error); // Log the error
+  } catch {
     return { error: 'Invalid date format' };
   }
 
-
   try {
-
+    const { userId } = await auth();
     if (!userId) {
       return {
         error: 'Sign in required. Please sign in to view your insights.',
       };
     }
+    await ensureUser(userId);
+
     // Create a new record (allow multiple expenses per day)
     const createdRecord = await db.record.create({
       data: {
@@ -66,7 +66,7 @@ const { userId } = await auth();
         amount,
         category,
         date, // Save the date to the database
-       userId,
+        userId,
       },
     });
 
@@ -81,8 +81,7 @@ const { userId } = await auth();
     revalidatePath('/');
 
     return { data: recordData };
-  } catch (error) {
-    console.error('Error adding expense record:', error); // Log the error
+  } catch {
     return {
       error: 'An unexpected error occurred while adding the expense record.',
     };
