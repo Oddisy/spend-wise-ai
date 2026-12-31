@@ -15,6 +15,7 @@ export async function generateInsightAnswer(question: string): Promise<string> {
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
     const expenses = await db.record.findMany({
+      select: { amount: true, category: true, text: true, createdAt: true },
       where: {
         userId,
         createdAt: {
@@ -29,7 +30,6 @@ export async function generateInsightAnswer(question: string): Promise<string> {
 
     // Convert to format expected by AI
     const expenseData: ExpenseRecord[] = expenses.map((expense) => ({
-      id: expense.id,
       amount: expense.amount,
       category: expense.category || 'Other',
       description: expense.text,
@@ -39,8 +39,8 @@ export async function generateInsightAnswer(question: string): Promise<string> {
     // Generate AI answer
     const answer = await generateAIAnswer(question, expenseData);
     return answer;
-  } catch (error) {
-    console.error('Error generating insight answer:', error);
+  } catch {
+    console.error('Insight answer request failed');
     return "I'm unable to provide a detailed answer at the moment. Please try refreshing the insights or check your connection.";
   }
 }

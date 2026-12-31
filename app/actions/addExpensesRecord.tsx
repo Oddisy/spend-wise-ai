@@ -61,6 +61,7 @@ async function addExpenseRecord(formData: FormData): Promise<RecordResult> {
 
     // Create a new record (allow multiple expenses per day)
     const createdRecord = await db.record.create({
+      select: { text: true, amount: true, category: true, date: true },
       data: {
         text,
         amount,

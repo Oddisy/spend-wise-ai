@@ -9,7 +9,6 @@ interface RawInsight {
 }
 
 export interface ExpenseRecord {
-  id: string;
   amount: number;
   category: string;
   description: string;
@@ -17,6 +16,7 @@ export interface ExpenseRecord {
 }
 
 const openai = new OpenAI({
+  logLevel: 'off',
   baseURL: 'https://openrouter.ai/api/v1',
   apiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY,
   defaultHeaders: {
@@ -49,7 +49,7 @@ async function createChatCompletionWithFallback(params: {
       });
     } catch (error) {
       lastError = error;
-      console.warn(`AI model failed: ${model}`, error);
+      console.warn('AI completion attempt failed');
     }
   }
 
@@ -97,8 +97,8 @@ return finalCategory;
 
 
 
-  } catch (error) {
-    console.error('❌ Error categorizing expense:', error);
+  } catch {
+    console.error('Expense categorisation failed');
     return 'Other';
   }
 }
@@ -162,7 +162,6 @@ export async function generateExpenseInsights(
     });
 
     const response = completion.choices[0].message.content;
-    console.log('AI Raw Response:', response);
     if (!response) {
       throw new Error('No response from AI');
     }
@@ -195,8 +194,8 @@ export async function generateExpenseInsights(
     );
 
     return formattedInsights;
-  } catch (error) {
-    console.error('❌ Error generating AI insights:', error);
+  } catch {
+    console.error('AI insight generation failed');
 
     // Fallback to mock insights if AI fails
     return [
@@ -260,8 +259,8 @@ export async function generateAIAnswer(
     }
 
     return response.trim();
-  } catch (error) {
-    console.error('❌ Error generating AI answer:', error);
+  } catch {
+    console.error('AI answer generation failed');
     return "I'm unable to provide a detailed answer at the moment. Please try refreshing the insights or check your connection.";
   }
 }
