@@ -40,7 +40,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-/app/generated/prisma
+# Prisma Client output from prisma/schema.prisma
+/app/generated/prisma/
 
 # clerk configuration (can include secrets)
 /.clerk/
