@@ -1,29 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { compileFunction } from 'node:vm';
 import ts from 'typescript';
-
-// Only injected imports are available. Never initialise Clerk, Prisma or a live AI client.
-const compiled = new Map();
-function load(path, imports, logger) {
-  if (!compiled.has(path)) {
-    const source = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
-    const { outputText } = ts.transpileModule(source, {
-      fileName: path,
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    });
-    compiled.set(path, compileFunction(outputText, ['exports', 'require', 'console', 'process'], {
-      filename: path,
-    }));
-  }
-  const exports = {};
-  compiled.get(path)(exports, name => {
-    if (!Object.hasOwn(imports, name)) throw new Error('Unexpected import: ' + name);
-    return imports[name];
-  }, logger, { env: { OPENROUTER_MODEL: 'PRIVATE-model' } });
-  return exports;
-}
+import { load, validation } from './expenseFixture.mjs';
 
 function fixture(userId = 'user-A') {
   const logs = [], reads = [], writes = [], prompts = [];
@@ -52,6 +31,7 @@ function fixture(userId = 'user-A') {
     'next/cache': { revalidatePath() {} },
     'next/server': { NextResponse: Response },
     '@/lib/db': { db: { record } },
+    '@/lib/expenseValidation': validation,
     '@/lib/checkuser': { async ensureUser(id) { assert.equal(id, userId); } },
     openai: { default: class {
       constructor(options) {
