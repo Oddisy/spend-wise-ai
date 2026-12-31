@@ -25,6 +25,7 @@ export async function getAIInsights(): Promise<AIInsight[]> {
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
     const expenses = await db.record.findMany({
+      select: { amount: true, category: true, text: true, createdAt: true },
       where: {
         userId,
         createdAt: {
@@ -63,7 +64,6 @@ export async function getAIInsights(): Promise<AIInsight[]> {
 
     // Convert to format expected by AI
     const expenseData: ExpenseRecord[] = expenses.map((expense) => ({
-      id: expense.id,
       amount: expense.amount,
       category: expense.category || 'Other',
       description: expense.text,
@@ -73,8 +73,8 @@ export async function getAIInsights(): Promise<AIInsight[]> {
     // Generate AI insights
     const insights = await generateExpenseInsights(expenseData);
     return insights;
-  } catch (error) {
-    console.error('Error getting AI insights:', error);
+  } catch {
+    console.error('Insight retrieval failed');
     // Return fallback insights
     return [
       {

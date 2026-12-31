@@ -5,8 +5,8 @@ export async function POST(req: Request) {
         const {description} = await req.json()
         const category = await categorizeExpense(description)
         return NextResponse.json({category})
-    }catch (error) {
-        console.error('❌ Error in suggest-category route:', error);
+    }catch {
+        console.error('Category suggestion request failed');
         return NextResponse.json(
           {
             category: 'Other',
