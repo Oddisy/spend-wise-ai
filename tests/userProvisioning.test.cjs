@@ -16,6 +16,10 @@ function compile(file) {
 
 const helper = compile('lib/checkuser.ts');
 const action = compile('app/actions/addExpensesRecord.tsx');
+let validation;
+test.before(async () => {
+  ({ validation } = await import('./expenseFixture.mjs'));
+});
 const profile = {
   id: 'clerk_a',
   primaryEmailAddress: {
@@ -60,6 +64,7 @@ function setup({ id = profile.id, user = profile, users = [] } = {}) {
   const imports = {
     './db': { db },
     '@/lib/db': { db },
+    '@/lib/expenseValidation': validation,
     '@clerk/nextjs/server': { auth: async () => ({ userId: id }), currentUser },
     'next/cache': { revalidatePath },
     '@/lib/checkuser': {},
